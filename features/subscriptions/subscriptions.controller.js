@@ -1,82 +1,79 @@
-import mongoose from "mongoose";
 import Subscription from "./subscriptions.model.js";
+import User from "../users/users.model.js";
+import { HttpError, handleError } from "../../utils/errors.js";
+import { findActive, markDeleted, assertOwner, isSameUser, notDeleted } from "../../utils/access.js";
 
-// Devuelve todas las suscripciones
-export const getSubscriptions = async (req, res) => {
+const PUBLIC_FIELDS = "userName fullName";
+
+// Devuelve los suscriptores del usuario
+export const getSubscribers = async (req, res) => {
   try {
-    const subscriptions = await Subscription.find();
+    const subscriptions = await Subscription.find({ channel: req.user._id, ...notDeleted })
+      .populate("subscriber", PUBLIC_FIELDS);
     res.json(subscriptions);
   } catch (err) {
-    res.status(500).json({ error: "Error fetching subscriptions" });
+    handleError(req, res, err, "Error fetching subscribers");
   }
 };
 
-// Devuelve una suscripción por su ID
-export const getSubscription = async (req, res) => {
+// Devuelve los canales a los que está suscrito el usuario
+export const getSubscribed = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid subscription ID" });
-    }
-    const subscription = await Subscription.findById(req.params.id);
-    if (!subscription) {
-      return res.status(404).json({ error: "Subscription not found" });
-    }
-    res.json(subscription);
+    const subscriptions = await Subscription.find({ subscriber: req.user._id, ...notDeleted })
+      .populate("channel", PUBLIC_FIELDS);
+    res.json(subscriptions);
   } catch (err) {
-    res.status(500).json({ error: "Error fetching subscription" });
+    handleError(req, res, err, "Error fetching subscriptions");
   }
 };
 
-// Crea una suscripción con los datos del body
+// Devuelve el número de suscriptores de un usuario
+export const countSubscribers = async (req, res) => {
+  try {
+    await findActive(User, req.params.userId, "User");
+    const count = await Subscription.countDocuments({ channel: req.params.userId, ...notDeleted });
+    res.json({ count });
+  } catch (err) {
+    handleError(req, res, err, "Error counting subscribers");
+  }
+};
+
+// Suscribe al usuario autenticado a un canal
 export const createSubscription = async (req, res) => {
   try {
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing subscription data" });
-    }
-    const subscription = await Subscription.create(req.body);
+    const { channel } = req.data;
+    if (isSameUser(channel, req.user)) throw new HttpError(400, "You cannot subscribe to yourself");
+    await findActive(User, channel, "Channel");
+
+    const filter = { subscriber: req.user._id, channel };
+    if (await Subscription.exists({ ...filter, ...notDeleted })) throw new HttpError(409, "Already subscribed");
+    const subscription = await Subscription.create({ ...req.data, ...filter });
     res.status(201).json(subscription);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid subscription data" });
-    }
-    res.status(500).json({ error: "Error creating subscription" });
+    handleError(req, res, err, "Error creating subscription");
   }
 };
 
-// Actualiza una suscripción por su ID
+// Actualiza el aviso de una suscripción propia
 export const updateSubscription = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid subscription ID" });
-    }
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing subscription data" });
-    }
-    const subscription = await Subscription.findByIdAndUpdate(req.params.id, req.body, { returnDocument: "after", runValidators: true });
-    if (!subscription) {
-      return res.status(404).json({ error: "Subscription not found" });
-    }
+    const current = await findActive(Subscription, req.params.id, "Subscription");
+    assertOwner(current.subscriber, req.user);
+    const subscription = await Subscription.findByIdAndUpdate(current._id, req.data, { returnDocument: "after", runValidators: true });
     res.json(subscription);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid subscription data" });
-    }
-    res.status(500).json({ error: "Error updating subscription" });
+    handleError(req, res, err, "Error updating subscription");
   }
 };
 
-// Elimina una suscripción por su ID
+// Cancela de forma lógica una suscripción propia
 export const deleteSubscription = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid subscription ID" });
-    }
-    const subscription = await Subscription.findByIdAndDelete(req.params.id);
-    if (!subscription) {
-      return res.status(404).json({ error: "Subscription not found" });
-    }
+    const subscription = await findActive(Subscription, req.params.id, "Subscription");
+    assertOwner(subscription.subscriber, req.user);
+    await markDeleted(subscription);
     res.sendStatus(204);
   } catch (err) {
-    res.status(500).json({ error: "Error deleting subscription" });
+    handleError(req, res, err, "Error deleting subscription");
   }
 };

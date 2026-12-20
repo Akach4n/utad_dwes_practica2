@@ -1,82 +1,71 @@
-import mongoose from "mongoose";
 import Video from "./videos.model.js";
+import User from "../users/users.model.js";
+import { deleteVideoContent } from "../../utils/cascade.js";
+import { HttpError, handleError } from "../../utils/errors.js";
+import { findActive, markDeleted, assertOwner, isAdult, visibleVideos } from "../../utils/access.js";
 
-// Devuelve todos los vídeos
+// Un menor no puede publicar vídeos para adultos
+const assertCanPublish = (data, user) => {
+  if (data.kidsFriendly === false && !isAdult(user)) throw new HttpError(403, "Adults only");
+};
+
+// Devuelve todos los vídeos que puede ver el usuario
 export const getVideos = async (req, res) => {
   try {
-    const videos = await Video.find();
+    const videos = await Video.find(visibleVideos(req.user));
     res.json(videos);
   } catch (err) {
-    res.status(500).json({ error: "Error fetching videos" });
+    handleError(req, res, err, "Error fetching videos");
   }
 };
 
-// Devuelve un vídeo por su ID
-export const getVideo = async (req, res) => {
+// Devuelve un vídeo por su ID (lo carga el middleware videoAccess)
+export const getVideo = (req, res) => res.json(req.video);
+
+// Devuelve los vídeos de un autor
+export const getVideosByAuthor = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid video ID" });
-    }
-    const video = await Video.findById(req.params.id);
-    if (!video) {
-      return res.status(404).json({ error: "Video not found" });
-    }
-    res.json(video);
+    await findActive(User, req.params.userId, "User");
+    const videos = await Video.find({ ...visibleVideos(req.user), user: req.params.userId });
+    res.json(videos);
   } catch (err) {
-    res.status(500).json({ error: "Error fetching video" });
+    handleError(req, res, err, "Error fetching videos");
   }
 };
 
-// Crea un vídeo con los datos del body
+// Crea un vídeo del usuario autenticado
 export const createVideo = async (req, res) => {
   try {
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing video data" });
-    }
-    const video = await Video.create(req.body);
+    assertCanPublish(req.data, req.user);
+    const video = await Video.create({ ...req.data, user: req.user._id });
     res.status(201).json(video);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid video data" });
-    }
-    res.status(500).json({ error: "Error creating video" });
+    handleError(req, res, err, "Error creating video");
   }
 };
 
-// Actualiza un vídeo por su ID
+// Actualiza un vídeo propio
 export const updateVideo = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid video ID" });
-    }
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing video data" });
-    }
-    const video = await Video.findByIdAndUpdate(req.params.id, req.body, { returnDocument: "after", runValidators: true });
-    if (!video) {
-      return res.status(404).json({ error: "Video not found" });
-    }
+    const current = await findActive(Video, req.params.id, "Video");
+    assertOwner(current.user, req.user);
+    assertCanPublish(req.data, req.user);
+    const video = await Video.findByIdAndUpdate(current._id, req.data, { returnDocument: "after", runValidators: true });
     res.json(video);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid video data" });
-    }
-    res.status(500).json({ error: "Error updating video" });
+    handleError(req, res, err, "Error updating video");
   }
 };
 
-// Elimina un vídeo por su ID
+// Borra de forma lógica un vídeo propio y todo lo relacionado
 export const deleteVideo = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid video ID" });
-    }
-    const video = await Video.findByIdAndDelete(req.params.id);
-    if (!video) {
-      return res.status(404).json({ error: "Video not found" });
-    }
+    const video = await findActive(Video, req.params.id, "Video");
+    assertOwner(video.user, req.user);
+    await deleteVideoContent([video._id]);
+    await markDeleted(video);
     res.sendStatus(204);
   } catch (err) {
-    res.status(500).json({ error: "Error deleting video" });
+    handleError(req, res, err, "Error deleting video");
   }
 };

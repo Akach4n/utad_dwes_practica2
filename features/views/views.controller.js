@@ -1,82 +1,61 @@
-import mongoose from "mongoose";
 import View from "./views.model.js";
+import Video from "../videos/videos.model.js";
+import { handleError } from "../../utils/errors.js";
+import { findActive, markDeleted, assertOwner, isSameUser, visibleVideos, notDeleted } from "../../utils/access.js";
 
-// Devuelve todas las visualizaciones
+// Devuelve las visualizaciones del usuario autenticado
 export const getViews = async (req, res) => {
   try {
-    const views = await View.find();
+    const videos = await Video.find(visibleVideos(req.user)).distinct("_id");
+    const views = await View.find({ user: req.user._id, video: { $in: videos }, ...notDeleted });
     res.json(views);
   } catch (err) {
-    res.status(500).json({ error: "Error fetching views" });
+    handleError(req, res, err, "Error fetching views");
   }
 };
 
-// Devuelve una visualización por su ID
+// Devuelve una visualización propia o de un vídeo propio
 export const getView = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid view ID" });
-    }
-    const view = await View.findById(req.params.id);
-    if (!view) {
-      return res.status(404).json({ error: "View not found" });
-    }
+    const view = await findActive(View, req.params.id, "View");
+    const video = await findActive(Video, view.video, "Video");
+    if (!isSameUser(view.user, req.user)) assertOwner(video.user, req.user);
     res.json(view);
   } catch (err) {
-    res.status(500).json({ error: "Error fetching view" });
+    handleError(req, res, err, "Error fetching view");
   }
 };
 
-// Crea una visualización con los datos del body
+// Registra una visualización del usuario autenticado
 export const createView = async (req, res) => {
   try {
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing view data" });
-    }
-    const view = await View.create(req.body);
+    const view = await View.create({ ...req.data, user: req.user._id });
     res.status(201).json(view);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid view data" });
-    }
-    res.status(500).json({ error: "Error creating view" });
+    handleError(req, res, err, "Error creating view");
   }
 };
 
-// Actualiza una visualización por su ID
+// Actualiza una visualización propia
 export const updateView = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid view ID" });
-    }
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing view data" });
-    }
-    const view = await View.findByIdAndUpdate(req.params.id, req.body, { returnDocument: "after", runValidators: true });
-    if (!view) {
-      return res.status(404).json({ error: "View not found" });
-    }
+    const current = await findActive(View, req.params.id, "View");
+    assertOwner(current.user, req.user);
+    const view = await View.findByIdAndUpdate(current._id, req.data, { returnDocument: "after", runValidators: true });
     res.json(view);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid view data" });
-    }
-    res.status(500).json({ error: "Error updating view" });
+    handleError(req, res, err, "Error updating view");
   }
 };
 
-// Elimina una visualización por su ID
+// Borra de forma lógica una visualización propia
 export const deleteView = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid view ID" });
-    }
-    const view = await View.findByIdAndDelete(req.params.id);
-    if (!view) {
-      return res.status(404).json({ error: "View not found" });
-    }
+    const view = await findActive(View, req.params.id, "View");
+    assertOwner(view.user, req.user);
+    await markDeleted(view);
     res.sendStatus(204);
   } catch (err) {
-    res.status(500).json({ error: "Error deleting view" });
+    handleError(req, res, err, "Error deleting view");
   }
 };

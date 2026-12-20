@@ -1,19 +1,36 @@
 {
   "name": "red-social",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "main": "app.js",
   "scripts": {
-    "dev": "node --env-file=.env --watch app.js",
-    "start": "node --env-file=.env app.js"
+    "dev": "node --env-file=.env --watch server.js",
+    "start": "node --env-file=.env server.js",
+    "create-user": "node --env-file=.env scripts/create-first-user.js",
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand"
   },
   "engines": {
-    "node": ">=20.6.0"
+    "node": ">=20.19.0"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
     "express": "^5.0.0",
-    "mongoose": "^9.0.0"
+    "express-validator": "^7.3.2",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.0.0",
+    "swagger-ui-express": "^5.0.1"
+  },
+  "devDependencies": {
+    "jest": "^30.5.2",
+    "mongodb-memory-server": "^12.1.0",
+    "supertest": "^7.3.2"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "transform": {},
+    "setupFiles": [
+      "<rootDir>/tests/env.js"
+    ]
   }
 }

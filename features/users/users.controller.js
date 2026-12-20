@@ -1,82 +1,85 @@
-import mongoose from "mongoose";
+import bcrypt from "bcrypt";
+import jwt from "jsonwebtoken";
 import User from "./users.model.js";
+import { deleteUserContent } from "../../utils/cascade.js";
+import { HttpError, handleError } from "../../utils/errors.js";
+import { findActive, markDeleted, assertOwner, isSameUser, notDeleted } from "../../utils/access.js";
+
+// De los demás usuarios solo se muestran los datos públicos
+const serialize = (user, viewer) => {
+  if (isSameUser(user._id, viewer)) return user.toJSON();
+  const { _id, userName, fullName, description } = user;
+  return { _id, userName, fullName, description };
+};
+
+// Comprueba las credenciales y devuelve un token JWT
+export const login = async (req, res) => {
+  try {
+    const user = await User.findOne({ email: req.data.email, ...notDeleted });
+    if (!user || !(await bcrypt.compare(req.data.password, user.password))) throw new HttpError(401, "Wrong email or password");
+
+    const token = jwt.sign({ sub: user.id }, process.env.JWT_SECRET, {
+      algorithm: "HS256",
+      expiresIn: process.env.JWT_EXPIRES_IN ?? "1h",
+    });
+    res.json({ token });
+  } catch (err) {
+    handleError(req, res, err, "Error logging in");
+  }
+};
 
 // Devuelve todos los usuarios
 export const getUsers = async (req, res) => {
   try {
-    const users = await User.find();
-    res.json(users);
+    const users = await User.find(notDeleted);
+    res.json(users.map((user) => serialize(user, req.user)));
   } catch (err) {
-    res.status(500).json({ error: "Error fetching users" });
+    handleError(req, res, err, "Error fetching users");
   }
 };
 
 // Devuelve un usuario por su ID
 export const getUser = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid user ID" });
-    }
-    const user = await User.findById(req.params.id);
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
-    res.json(user);
+    const user = await findActive(User, req.params.id, "User");
+    res.json(serialize(user, req.user));
   } catch (err) {
-    res.status(500).json({ error: "Error fetching user" });
+    handleError(req, res, err, "Error fetching user");
   }
 };
 
 // Crea un usuario con los datos del body
 export const createUser = async (req, res) => {
   try {
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing user data" });
-    }
-    const user = await User.create(req.body);
-    res.status(201).json(user);
+    const user = await User.create(req.data);
+    res.status(201).json(serialize(user, req.user));
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid user data" });
-    }
-    res.status(500).json({ error: "Error creating user" });
+    handleError(req, res, err, "Error creating user");
   }
 };
 
-// Actualiza un usuario por su ID
+// Actualiza el usuario autenticado
 export const updateUser = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid user ID" });
-    }
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing user data" });
-    }
-    const user = await User.findByIdAndUpdate(req.params.id, req.body, { returnDocument: "after", runValidators: true });
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
+    const current = await findActive(User, req.params.id, "User");
+    assertOwner(current._id, req.user);
+    const user = await User.findByIdAndUpdate(current._id, req.data, { returnDocument: "after", runValidators: true });
     res.json(user);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid user data" });
-    }
-    res.status(500).json({ error: "Error updating user" });
+    handleError(req, res, err, "Error updating user");
   }
 };
 
-// Elimina un usuario por su ID
+// Borra de forma lógica el usuario autenticado y todo lo relacionado
 export const deleteUser = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid user ID" });
-    }
-    const user = await User.findByIdAndDelete(req.params.id);
-    if (!user) {
-      return res.status(404).json({ error: "User not found" });
-    }
+    const user = await findActive(User, req.params.id, "User");
+    assertOwner(user._id, req.user);
+
+    await deleteUserContent(user._id);
+    await markDeleted(user);
     res.sendStatus(204);
   } catch (err) {
-    res.status(500).json({ error: "Error deleting user" });
+    handleError(req, res, err, "Error deleting user");
   }
 };

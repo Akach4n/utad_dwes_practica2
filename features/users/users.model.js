@@ -1,15 +1,16 @@
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
+import { softDelete } from "../../utils/access.js";
 
 const SALT_ROUNDS = 10;
 
 const userSchema = new mongoose.Schema({
-  userName: String,
-  fullName: String,
-  description: String,
-  email: String,
-  password: String,
-  birthDate: Date,
+  userName: { type: String, required: true, unique: true },
+  fullName: { type: String, required: true },
+  description: { type: String, required: true },
+  email: { type: String, required: true, unique: true, lowercase: true },
+  password: { type: String, required: true },
+  birthDate: { type: Date, required: true },
 }, {
   timestamps: true,
   // Oculta la contraseña en las respuestas JSON
@@ -20,6 +21,8 @@ const userSchema = new mongoose.Schema({
     },
   },
 });
+
+userSchema.plugin(softDelete);
 
 // Hashea la contraseña al crear un usuario o si se ha modificado
 userSchema.pre("save", async function () {

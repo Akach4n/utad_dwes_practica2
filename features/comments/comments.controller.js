@@ -1,82 +1,80 @@
-import mongoose from "mongoose";
 import Comment from "./comments.model.js";
+import Video from "../videos/videos.model.js";
+import User from "../users/users.model.js";
+import { HttpError, handleError } from "../../utils/errors.js";
+import { findActive, markDeleted, assertOwner, assertCanWatch, visibleVideos, notDeleted } from "../../utils/access.js";
 
-// Devuelve todos los comentarios
-export const getComments = async (req, res) => {
+// Comentarios no borrados de los vídeos que puede ver el usuario
+const findVisible = async (user, filter = {}) => {
+  const videos = await Video.find(visibleVideos(user)).distinct("_id");
+  return Comment.find({ video: { $in: videos }, ...filter, ...notDeleted });
+};
+
+// Monta el árbol de respuestas; los borrados con respuestas se muestran vacíos
+const buildTree = (comments, parent = null) => comments
+  .filter((comment) => String(comment.parent) === String(parent))
+  .flatMap((comment) => {
+    const replies = buildTree(comments, comment._id);
+    if (!comment.deletedAt) return [{ ...comment.toJSON(), replies }];
+    if (replies.length === 0) return [];
+    return [{ _id: comment._id, deleted: true, replies }];
+  });
+
+// Devuelve los comentarios de un vídeo con sus respuestas
+export const getVideoComments = async (req, res) => {
   try {
-    const comments = await Comment.find();
-    res.json(comments);
+    const comments = await Comment.find({ video: req.video._id }).sort({ publishedAt: 1 });
+    res.json(buildTree(comments));
   } catch (err) {
-    res.status(500).json({ error: "Error fetching comments" });
+    handleError(req, res, err, "Error fetching comments");
   }
 };
 
-// Devuelve un comentario por su ID
-export const getComment = async (req, res) => {
+// Devuelve los comentarios que ha escrito un usuario
+export const getUserComments = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid comment ID" });
-    }
-    const comment = await Comment.findById(req.params.id);
-    if (!comment) {
-      return res.status(404).json({ error: "Comment not found" });
-    }
-    res.json(comment);
+    await findActive(User, req.params.userId, "User");
+    res.json(await findVisible(req.user, { user: req.params.userId }));
   } catch (err) {
-    res.status(500).json({ error: "Error fetching comment" });
+    handleError(req, res, err, "Error fetching comments");
   }
 };
 
-// Crea un comentario con los datos del body
+// Crea un comentario o una respuesta del usuario autenticado
 export const createComment = async (req, res) => {
   try {
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing comment data" });
+    if (req.data.parent) {
+      const parent = await findActive(Comment, req.data.parent, "Parent comment");
+      if (!parent.video.equals(req.video._id)) throw new HttpError(400, "Parent belongs to another video");
     }
-    const comment = await Comment.create(req.body);
+    const comment = await Comment.create({ ...req.data, user: req.user._id });
     res.status(201).json(comment);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid comment data" });
-    }
-    res.status(500).json({ error: "Error creating comment" });
+    handleError(req, res, err, "Error creating comment");
   }
 };
 
-// Actualiza un comentario por su ID
+// Actualiza un comentario propio
 export const updateComment = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid comment ID" });
-    }
-    if (!req.body || Object.keys(req.body).length === 0) {
-      return res.status(400).json({ error: "Missing comment data" });
-    }
-    const comment = await Comment.findByIdAndUpdate(req.params.id, req.body, { returnDocument: "after", runValidators: true });
-    if (!comment) {
-      return res.status(404).json({ error: "Comment not found" });
-    }
+    const current = await findActive(Comment, req.params.id, "Comment");
+    assertOwner(current.user, req.user);
+    assertCanWatch(await findActive(Video, current.video, "Video"), req.user);
+    const comment = await Comment.findByIdAndUpdate(current._id, req.data, { returnDocument: "after", runValidators: true });
     res.json(comment);
   } catch (err) {
-    if (err.name === "ValidationError" || err.name === "CastError") {
-      return res.status(400).json({ error: "Invalid comment data" });
-    }
-    res.status(500).json({ error: "Error updating comment" });
+    handleError(req, res, err, "Error updating comment");
   }
 };
 
-// Elimina un comentario por su ID
+// Borra de forma lógica un comentario propio
 export const deleteComment = async (req, res) => {
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ error: "Invalid comment ID" });
-    }
-    const comment = await Comment.findByIdAndDelete(req.params.id);
-    if (!comment) {
-      return res.status(404).json({ error: "Comment not found" });
-    }
+    const comment = await findActive(Comment, req.params.id, "Comment");
+    assertOwner(comment.user, req.user);
+    await markDeleted(comment);
     res.sendStatus(204);
   } catch (err) {
-    res.status(500).json({ error: "Error deleting comment" });
+    handleError(req, res, err, "Error deleting comment");
   }
 };
