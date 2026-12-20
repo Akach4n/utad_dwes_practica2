@@ -5,7 +5,7 @@ const id = { type: "string", example: "665f1c2e9b1e8a0012345678" };
 const date = { type: "string", format: "date", example: "2000-05-20" };
 const url = { type: "string", format: "uri", example: "https://example.com/video.mp4" };
 
-const object = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required });
+const object = (properties, required = Object.keys(properties), example) => ({ type: "object", properties, required, ...(example && { example }) });
 const ref = (name) => ({ $ref: `#/components/schemas/${name}` });
 
 const user = {
@@ -67,18 +67,24 @@ export const swaggerSpec = {
 	components: {
 		securitySchemes: { bearer: { type: "http", scheme: "bearer", bearerFormat: "JWT" } },
 		schemas: {
-			Login: object({ email: user.email, password: string }),
-			User: object(user),
-			UserUpdate: object(user, []),
-			Video: object(video),
-			VideoUpdate: object(video, []),
-			Comment: object({ text: string, video: id, parent: id }, ["text", "video"]),
-			CommentUpdate: object({ text: string }),
+			Login: object({ email: user.email, password: string }, undefined, { email: "izan@example.com", password: "password123" }),
+			User: object(user, undefined, {
+				userName: "lucia", fullName: "Lucía Gómez", description: "Viajes y fotografía",
+				email: "lucia@example.com", password: "password123", birthDate: "1998-04-12",
+			}),
+			UserUpdate: object(user, [], { description: "Ahora también subo recetas" }),
+			Video: object(video, undefined, {
+				title: "Ruta por los Picos de Europa", description: "Tres días de senderismo",
+				thumbnail: "https://example.com/picos.jpg", url: "https://example.com/picos.mp4", kidsFriendly: true,
+			}),
+			VideoUpdate: object(video, [], { title: "Ruta por los Picos de Europa (4K)" }),
+			Comment: object({ text: string, video: id, parent: id }, ["text", "video"], { text: "¡Qué pasada de vídeo!", video: id.example }),
+			CommentUpdate: object({ text: string }, undefined, { text: "¡Qué pasada de vídeo! Me apunto" }),
 			Like: object({ video: id }),
-			Subscription: object({ channel: id, reminder: boolean }, ["channel"]),
-			SubscriptionUpdate: object({ reminder: boolean }),
-			View: object({ video: id, day: date }, ["video"]),
-			ViewUpdate: object({ day: date }),
+			Subscription: object({ channel: id, reminder: boolean }, ["channel"], { channel: id.example, reminder: true }),
+			SubscriptionUpdate: object({ reminder: boolean }, undefined, { reminder: true }),
+			View: object({ video: id, day: date }, ["video"], { video: id.example, day: "2026-12-20" }),
+			ViewUpdate: object({ day: date }, undefined, { day: "2026-12-19" }),
 		},
 	},
 	paths: withParams({
